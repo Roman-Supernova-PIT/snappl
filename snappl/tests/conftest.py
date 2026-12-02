@@ -1,3 +1,4 @@
+import random
 import pytest
 import uuid
 import pathlib
@@ -6,6 +7,7 @@ import subprocess
 import simplejson
 import numpy as np
 import psycopg.types
+from psycopg import sql
 import pandas
 
 from astropy.io import fits
@@ -236,7 +238,7 @@ def test_object_provenance():
 
 
 @pytest.fixture( scope="module" )
-def loaded_ou2024_test_diaobjects():
+def loaded_ou2024_test_diaobjects( dbclient ):
     prov = None
     posprov= None
     try:
@@ -271,7 +273,7 @@ def loaded_ou2024_test_diaobjects():
 
 
 @pytest.fixture( scope="module" )
-def loaded_ou2024_test_l2images():
+def loaded_ou2024_test_l2images( dbclient ):
     prov = None
     try:
         with DBCon() as dbcon:
@@ -298,7 +300,7 @@ def loaded_ou2024_test_l2images():
 #   test_dbimagecollection.py::test_load_ou2024_l2images_1proc ;
 #   otherwise, just use the loaded_ou2024_test_l2images )
 @pytest.fixture
-def loaded_ou2024_test_l2images_1proc():
+def loaded_ou2024_test_l2images_1proc( dbclient ):
     prov = None
     try:
         with DBCon() as dbcon:
@@ -436,6 +438,85 @@ tyOci9saPPfI1bNnKD202zsCAwEAAQ==
 @pytest.fixture( scope="session" )
 def dbclient( dbuser ):
     return SNPITDBClient.get( verify=False, retries=1, retrysleep=1.1 )
+
+
+@pytest.fixture( scope="session" )
+def prov_factory( dbclient ):
+    nukes = []
+
+    def make_prov( process='foo', major=0, minor=0, environment=0, env_major=0, env_minor=0, params={},
+                   random_param=True, upstreams=[], tag=None ):
+        if random_param:
+            # This is so by default, each call generates a different provenance
+            params = params.copy()
+            params['random'] = str( uuid.uuid4() )
+
+        prov = Provenance( process, major, minor, params=params, environment=environment,
+                           env_major=env_major, env_minor=env_minor, upstreams=upstreams )
+        prov.save_to_db( tag=tag )
+        nukes.append( prov )
+        return prov
+
+    yield make_prov
+
+    if len(nukes) > 0:
+        with DBCon() as dbcon:
+            dbcon.execute( sql.SQL( "DELETE FROM provenance_upstream WHERE downstream_id=ANY(ARRAY[{them}])" )
+                           .format( them=sql.SQL(",").join( [ x.id for x in nukes ] ) ) )
+            dbcon.execute( sql.SQL( "DELETE FROM provenance_upstream WHERE upstream_id=ANY(ARRAY[{them}])" )
+                           .format( them=sql.SQL(",").join( [ x.id for x in nukes ] ) ) )
+            dbcon.execute( sql.SQL( "DELETE FROM provenance WHERE id=ANY(ARRAY[{them}])" )
+                           .format( them=sql.SQL(",").join( [ x.id for x in nukes ] ) ) )
+            dbcon.commit()
+
+
+@pytest.fixture( scope="session" )
+def bogus_image_factory( dbclient ):
+    nukes = []
+
+    def make_bogus_image( provenance_id, sca=0, filepath=None, mjd=60000., exptime=60., band='R062',
+                            ra=13., dec=-42. ):
+        if filepath is None:
+            filepath = "".join( random.choices( 'abcdefghijklmnopqrstuvwxyz', k=10 ) ) + ".imh"
+        # Can't make an Image, that's an abstract class.  Which class we actually use probably
+        #   doesn't matter, as this factory is just used to have *some* record in the datbase,
+        #   and doesn't write actual files.
+        img = FITSImage( id=uuid.uuid4(), provenance_id=provenance_id, filepath=filepath, format=100 )
+        # Have to set the other properties that save_to_db will need
+        kwargs = { 'id': uuid.uuid4(),
+                   'provenance_id': provenance_id,
+                   'filepath': filepath,
+                   'sca': sca,
+                   'mjd': mjd,
+                   'exptime': exptime,
+                   'band': band,
+                   'ra': ra,
+                   'dec': dec,
+                   'ra_corner_00': ra + 2048 * 0.11 / 3600. / np.cos( dec * np.pi / 180. ),
+                   'ra_corner_01': ra + 2048 * 0.11 / 3600. / np.cos( dec * np.pi / 180. ),
+                   'ra_corner_10': ra - 2048 * 0.11 / 3600. / np.cos( dec * np.pi / 180. ),
+                   'ra_corner_11': ra - 2048 * 0.11 / 3600. / np.cos( dec * np.pi / 180. ),
+                   'dec_corner_00': dec - 2048 * 0.11 / 3600.,
+                   'dec_corner_10': dec - 2048 * 0.11 / 3600.,
+                   'dec_corner_01': dec + 2048 * 0.11 / 3600.,
+                   'dec_corner_11': dec + 2048 * 0.11 / 3600.,
+                   'position_angle': 0.,
+                   'width': 4096,
+                   'height': 4096
+                  }
+        for k, v in kwargs.items():
+            setattr( img, k, v )
+        img.save_to_db()
+        nukes.append( img )
+        return img
+
+    yield make_bogus_image
+
+    if len(nukes) > 0:
+        with DBCon() as dbcon:
+            dbcon.execute( sql.SQL( "DELETE FROM l2image WHERE id=ANY(ARRAY[{them}])" )
+                           .format( them=sql.SQL(",").join( [ i.id for i in nukes ] ) ) )
+            dbcon.commit()
 
 
 @pytest.fixture( scope="module" )
