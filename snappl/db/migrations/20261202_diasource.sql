@@ -2,8 +2,8 @@ CREATE TABLE diasource (
   id                                   uuid PRIMARY KEY NOT NULL,
   provenance_id                        uuid NOT NULL,
   diaobject_id                         uuid NOT NULL,
-  newim_id                             uuid NOT NULL,
-  refim_id                             uuid NOT NULL,
+  image_id                             uuid NOT NULL,
+  template_id                          uuid NOT NULL,
   science_x                            real NOT NULL,
   science_y                            real NOT NULL,
   template_local_bkg                   real,
@@ -43,7 +43,7 @@ CREATE TABLE diasource (
   template_flags_npix_any              int,
   template_flags_npix_bad              int,
   template_flags_npix                  int,
-  science_in_bounds                    bool,
+  science_in_bounds                    bool DEFAULT TRUE,
   science_local_bkg                    real,
   science_local_bkg_std                real,
   science_square_1_flux                real,
@@ -85,15 +85,15 @@ CREATE TABLE diasource (
 );
 ALTER TABLE diasource ADD CONSTRAINT fk_diaobject_prov
   FOREIGN KEY (provenance_id) REFERENCES provenance(id) ON DELETE RESTRICT;
-ALTER TABLE diasource ADD CONSTRAINT fk_diasource_newim
-  FOREIGN KEY (newim_id) REFERENCES l2image(id) ON DELETE RESTRICT;
-ALTER TABLE diasource ADD CONSTRAINT fk_diasource_refim
-  FOREIGN KEY (refim_id) REFERENCES l2image(id) ON DELETE RESTRICT;
+ALTER TABLE diasource ADD CONSTRAINT fk_diasource_image_id
+  FOREIGN KEY (image_id) REFERENCES l2image(id) ON DELETE RESTRICT;
+ALTER TABLE diasource ADD CONSTRAINT fk_diasource_template_id
+  FOREIGN KEY (template_id) REFERENCES l2image(id) ON DELETE RESTRICT;
 ALTER TABLE diasource ADD CONSTRAINT fk_diasource_diaobject
   FOREIGN KEY (diaobject_id) REFERENCES diaobject(id) ON DELETE RESTRICT;
 CREATE INDEX ix_diasource_provenance_id ON diasource(provenance_id);
 CREATE INDEX ix_diasource_diaobject_id ON diasource(diaobject_id);
-CREATE INDEX ix_diasource_newim_id ON diasource(newim_id);
-CREATE INDEX ix_diasource_refim_id ON diasource(refim_id);
+CREATE INDEX ix_diasource_image_id ON diasource(image_id);
+CREATE INDEX ix_diasource_template_id ON diasource(template_id);
 CREATE INDEX ix_diasource_science_x ON diasource(science_x);
 CREATE INDEX ix_diasource_science_y ON diasource(science_y);

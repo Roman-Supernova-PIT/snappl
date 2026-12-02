@@ -471,7 +471,11 @@ def prov_factory( dbclient ):
 
 
 @pytest.fixture( scope="session" )
-def bogus_image_factory( dbclient ):
+def bogus_image_factory( dbclient, prov_factory ):
+    # prov_factory is a fixture here not because we explicitly need it, but so that
+    #   its teardown will happen *after* the teardown of this fixture.  That will
+    #   save us from the database deleting provenances that are still used if somebody
+    #   used prov_factory to generate the provenance_id used for an image here.
     nukes = []
 
     def make_bogus_image( provenance_id, sca=0, filepath=None, mjd=60000., exptime=60., band='R062',

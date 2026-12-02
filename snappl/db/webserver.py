@@ -838,7 +838,7 @@ class DiaSourceMixin:
 
     def check_and_insert_diasource_if_needed( self, data, dbcon=None ):
         needed_keys = { 'provenance_id', 'diaobject_id', 'image_id', 'template_id', 'science_x', 'science_y' }
-        optional_keys = { 'id', 'exist_ok', 'atol', 'rtol' }
+        optional_keys = { 'id', 'exist_ok', 'verify', 'atol', 'rtol' }
         allowed_keys = needed_keys.union( optional_keys )
         allowed_keys = allowed_keys.union( self.float_keys_set )
         allowed_keys = allowed_keys.union( self.int_keys_set )
@@ -856,12 +856,12 @@ class DiaSourceMixin:
         # RACE CONDITION WARNING.  Right now we don't lock the diasource table.  That's probably
         #    a bad idea from a performance point of view.  As such, it's *possible* the same
         #    source will get saved more than once if more than one process happens to be subtracting
-        #    the same image at the same time.
+        #    the same image and template at the same time.  (Ideally that shouldn't happen, of course.)
 
         with db.DBCon( dbcon, dictcursor=True ) as dbcon:
             rows = dbcon.execute( sql.SQL( textwrap.dedent(
                 """\
-                SELECT * FROM diaforcedsource
+                SELECT * FROM diasource
                 WHERE provenance_id={provid}
                   AND diaobject_id={objid}
                   AND image_id={imgid}
@@ -928,7 +928,7 @@ class DiaSourceMixin:
                 return row
 
             else:
-                diasource = { k: v for k, v in data if k not in optional_keys }
+                diasource = { k: v for k, v in data.items() if k not in optional_keys }
                 if 'id' in diasource:
                     diasource['id'] = asUUID( diasource['id'] )
                 else:
@@ -937,6 +937,14 @@ class DiaSourceMixin:
                 values = sql.SQL(",").join( v for v in diasource.values() )
                 dbcon.execute_nofetch( sql.SQL( "INSERT INTO diasource({fields}) VALUES ({values})" )
                                        .format( fields=fields, values=values ) )
+                rows = dbcon.execute( sql.SQL( "SELECT * FROM diasource WHERE id={i}" ).format( i=diasource['id'] ) )
+                if len(rows) == 0:
+                    return "Failed to find diasource in database after inserting it!", 422
+                elif len(rows) > 1:
+                    return ( f"Diasource id {diasource['id']} in database multiple times; this should never happen",
+                             422 )
+                else:
+                    diasource = rows[0]
                 dbcon.commit()
 
                 return diasource
@@ -1049,6 +1057,36 @@ class SaveDiaSource( BaseView, DiaSourceMixin ):
             return self.check_and_insert_diasource_if_needed( flask.request.json )
         else:
             return "Expected diasource info in json POST data, didn't get any.", 422
+
+
+# ======================================================================
+
+class GetDiaSource( BaseView ):
+    """Get a diasource.
+
+    Call api endpoint /getdiasource/<diasource_id>
+
+    Returns a dictionary with keys:
+      id
+      provenance_id
+      diaobject_id
+      image_id
+      template_id
+      science_x
+      science_y
+      ...and a whole bunch of other keys you can find in the docstring for SaveDiaSource.
+
+    """
+
+    def do_the_things( self, sourceid ):
+        with db.DBCon( dictcursor=True ) as dbcon:
+            rows = dbcon.execute( sql.SQL( "SELECT * FROM diasource WHERE id={i}" ).format( i=sourceid ) )
+            if len(rows) == 0:
+                return f"Unknown diasource {sourceid}", 422
+            elif len(rows) > 1:
+                return f"Multiple diasources with id {sourceid}; this should never happen.", 422
+            else:
+                return rows[0]
 
 
 # ======================================================================
@@ -1540,7 +1578,7 @@ urls = {
 
     "/savediasource": SaveDiaSource,
     # "/savediaobjectsanddiasources": SaveDiaObjectsAndSources,
-    # "/getdiasource/<sourceid>": GetDiaSource,
+    "/getdiasource/<sourceid>": GetDiaSource,
     # # Next line, really its "getdiasourceltcv/<provid>/<diaobjectid>", but Flask needs this
     # "/getdiasourceltcv/<provtag>/<process>": GetDiaSourceLtcv,
     # "/getdiasourceltcv/<provtag>/<process>/<diaobjectid>": GetDiaSourceLtcv,

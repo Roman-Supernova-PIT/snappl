@@ -280,6 +280,108 @@ def test_diaobject( dbclient ):
             dbcon.commit()
 
 
+def test_diasource( prov_factory, bogus_image_factory, dbclient ):
+    objprov = prov_factory( 'test_webapi_test_diasource_diaobject' )
+    improv = prov_factory( 'test_webapi_test_diasource_image' )
+    srcprov = prov_factory( 'test_webvapi_test_diasource_diasource', upstreams=[objprov, improv] )
+    nukes = []
+    try:
+        obj = DiaObject( provenance_id=objprov.id, ra=42., dec=-13., name='OMGTEST', mjd_discovery=60000.,
+                         properties={'foo': 'bar', 'baz': 'qux'} )
+        obj.save_object()
+        nukes.append( ('diaobject', obj.id) )
+
+        refim = bogus_image_factory( improv.id, mjd=60000., ra=42, dec=-13. )
+        newim1 = bogus_image_factory( improv.id, mjd=60050., ra=42., dec=-13. )
+        newim2 = bogus_image_factory( improv.id, mjd=60070., ra=42., dec=-13. )
+
+        src1 = { 'provenance_id': str(srcprov.id),
+                 'diaobject_id': str(obj.id),
+                 'image_id': str(newim1.id),
+                 'template_id': str(refim.id),
+                 'science_x': 2048.,
+                 'science_y': 2048.,
+                 'template_local_bkg': 42.,
+                 'science_square_5_snr': 64738.
+                }
+        src2 = { 'provenance_id': str(srcprov.id),
+                 'diaobject_id': str(obj.id),
+                 'image_id': str(newim2.id),
+                 'template_id': str(refim.id),
+                 'science_x': 2048.,
+                 'science_y': 2048.,
+                 'template_moment_t': 3.14159265359,
+                 'science_aper_r2_flux_err': 2.7182818
+                }
+        src3 = src1.copy()
+        src3['template_local_bkg'] *= 1.01
+        src4 = src1.copy()
+        src4['science_x'] = 2048.2
+
+        res1 = dbclient.send( "savediasource", json=src1 )
+        nukes.append( ('diasource', res1['id']) )
+        src1['id'] = res1['id']
+        assert all( src1[k] == res1[k] for k in ( 'provenance_id', 'diaobject_id', 'image_id', 'template_id' ) )
+        assert all( src1[k] == pytest.approx( res1[k], rel=1e-6 )
+                    for k in ( 'science_x', 'science_y', 'template_local_bkg', 'science_square_5_snr' ) )
+        assert res1['science_in_bounds']
+        assert all( res1[k] is None for k in res1.keys()
+                    if k not in src1.keys() and k not in ('created_at', 'science_in_bounds') )
+
+        found1 = dbclient.send( f"getdiasource/{res1['id']}" )
+        # OK, we're doing == here even though there are float columns, because res1 and found1
+        #   should have gone through ~the same code paths.  (Postgres→psycopg→json encode→http→json decode.)
+        #   As such, floating point roundoff should work the same way in both cases.
+        assert found1 == res1
+
+        res2 = dbclient.send( "savediasource", json=src2 )
+        assert res2['id'] != res1['id']
+        nukes.append( ('diasource', res2['id']) )
+        src2['id'] = res2['id']
+        assert all( src2[k] == res2[k] for k in ( 'provenance_id', 'diaobject_id', 'image_id', 'template_id' ) )
+        assert all( src2[k] == pytest.approx( res2[k], rel=1e-6 )
+                    for k in ( 'science_x', 'science_y', 'template_moment_t', 'science_aper_r2_flux_err' ) )
+        assert res2['science_in_bounds']
+        assert all( res2[k] is None for k in res2.keys()
+                    if k not in src2.keys() and k not in ('created_at', 'science_in_bounds') )
+
+        # Make sure that if we try to save something existing, we get an exception
+        with pytest.raises( RuntimeError, match=r"^Error response from server: Error, diasource already exists." ):
+            _ = dbclient.send( "savediasource", json=src3 )
+
+        # Make sure that if we try to save something inconsistent with exist_ok, we get an exception
+        sendjson = src3.copy()
+        sendjson['exist_ok'] = True
+        with pytest.raises( RuntimeError, match=( r"^Error response from server: Error, an inconsistent "
+                                                  r"diasource already exists." ) ):
+            _ = dbclient.send( "savediasource", json=sendjson )
+
+        # Make sure we get the original source back if we set verify=False
+        sendjson['verify'] = False
+        res3 = dbclient.send( "savediasource", json=sendjson )
+        assert res3 == res1
+        assert res3['template_local_bkg'] != pytest.approx( src3['template_local_bkg'], rel=1e-4 )
+
+        # There should be two total sources in the database with this prov id
+        with DBCon() as dbcon:
+            rows, _cols = dbcon.execute( sql.SQL( "SELECT COUNT(id) FROM diasource WHERE provenance_id={p}" )
+                                         .format( p=srcprov.id ) )
+            assert len(rows) == 1
+            assert rows[0][0] == 2
+
+        # TODO : lightcurve tests
+
+    finally:
+        nukes.reverse()
+        with DBCon() as dbcon:
+            for nuke in nukes:
+                dbcon.execute( sql.SQL( "DELETE FROM {table} WHERE id={i}" ).
+                               format( table=sql.Identifier(nuke[0]), i=nuke[1] ) )
+            dbcon.commit()
+
+
+
+
 # TODO : update this test to not use ou2024 images.
 # (But, for now, this is to just get this done.)
 def test_diaforcedsource( loaded_ou2024_test_l2images, loaded_ou2024_test_diaobjects, dbclient ):
