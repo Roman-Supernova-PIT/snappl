@@ -87,12 +87,7 @@ services:
       postgres:
         condition: service_healthy
     image: ${DB_DOCKER_ARCHIVE:-ghcr.io/roman-supernova-pit}/snappl-test-webserver:test20261202a
-    build:
-      dockerfile: docker/snappl/Dockerfile
-      target: test-webserver
-      args:
-        - USERID=${USERID:-0}
-        - GROUPID=${GROUPID:-0}
+    # That's the same image as webserver, so don't put a build: here.
     entrypoint:
       - python
       - -c
@@ -112,7 +107,12 @@ services:
     volumes:
       - sessions:/sessions
     image: ${DB_DOCKER_ARCHIVE:-ghcr.io/roman-supernova-pit}/snappl-test-webserver:test20261202a
-    # That's the same image as createdb, so don't put a build: here.
+    build:
+      dockerfile: docker/snappl/Dockerfile
+      target: test-webserver
+      args:
+        - USERID=${USERID:-0}
+        - GROUPID=${GROUPID:-0}
     ports:
       - "8080:8080"
     user: ${USERID:-0}:${GROUPID:-0}

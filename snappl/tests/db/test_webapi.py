@@ -206,6 +206,80 @@ def test_save_get_find_images( dbclient ):
             con.commit()
 
 
+def test_diaobject( dbclient ):
+    nukes = []
+    try:
+        objprov = Provenance( 'test_diaobject', 0, 0, params={ 'test_webapy.py': 'test_diaobject' } )
+        objprov.save_to_db()
+        nukes.append( ('provenance', objprov.id) )
+
+        obj = DiaObject( provenance_id=objprov.id, ra=42., dec=-13., name='OMGTEST', mjd_discovery=60000.,
+                         properties={'foo': 'bar', 'baz': 'qux'} )
+        postdata = { k: getattr(obj, k) for k in [ 'ra', 'dec', 'name', 'mjd_discovery', 'properties' ] }
+        postdata['provenance_id'] = str( obj.provenance_id )
+        result = dbclient.send( "savediaobject", json=postdata )
+        nukes.append( ('diaobject', asUUID(result['id'])) )
+        assert obj.ra == pytest.approx( result['ra'], abs=1e-6 )
+        assert obj.dec == pytest.approx( result['dec'], abs=1e-6 )
+        assert obj.mjd_discovery == pytest.approx( result['mjd_discovery'], abs=1e-4 )
+        assert obj.name == result['name']
+        assert obj.properties == result['properties']
+        assert obj.iauname is None
+        assert obj.mjd_peak is None
+        assert obj.mjd_start is None
+        assert obj.mjd_end is None
+        obj.id = asUUID( result['id'] )
+
+        # Make sure that if we try to save the same object again, we get the original one back
+        newobj = DiaObject( provenance_id=obj.provenance_id, ra=obj.ra, dec=obj.dec + 0.05/3600.,
+                            name='Different Object... NOT', mjd_discovery=64738., properties={'quux': 'corge'} )
+        postdata = { k: getattr(newobj, k) for k in [ 'ra', 'dec', 'name', 'mjd_discovery', 'properties' ] }
+        postdata['provenance_id'] = str( newobj.provenance_id )
+        postdata['duplicate_ok'] = True
+        result = dbclient.send( "savediaobject", json=postdata )
+        assert str(obj.id) == result['id']
+        assert obj.ra == pytest.approx( result['ra'], abs=1e-6 )
+        assert obj.dec == pytest.approx( result['dec'], abs=1e-6 )
+        assert obj.mjd_discovery == pytest.approx( result['mjd_discovery'], abs=1e-4 )
+        assert obj.name == result['name']
+        assert obj.properties == result['properties']
+        assert obj.iauname is None
+        assert obj.mjd_peak is None
+        assert obj.mjd_start is None
+        assert obj.mjd_end is None
+
+        # Make sure we get an error if dupliate_ok is not true
+        postdata['duplicate_ok'] = False
+        result = dbclient.send( "savediaobject", json=postdata )
+
+        # See if we can get the object we just saved
+        gotten = dbclient.send( f"getdiaobject/{obj.id}" )
+        assert obj.ra == pytest.approx( gotten['ra'], abs=1e-6 )
+        assert obj.dec == pytest.approx( gotten['dec'], abs=1e-6 )
+        assert obj.mjd_discovery == pytest.approx( gotten['mjd_discovery'], abs=1e-4 )
+        assert obj.name == gotten['name']
+        assert obj.properties == gotten['properties']
+        assert obj.iauname is None
+        assert obj.mjd_peak is None
+        assert obj.mjd_start is None
+        assert obj.mjd_end is None
+
+        # TODO : test trying to save a different object with an existing ID; should get a postgres error back
+
+        # TODO TEST finddiaobjects
+
+    finally:
+        # clean up
+        # Revere the nukes list so that table rows are deleted in opposite order from creation.
+        #   (That should dodge any ON DELETE RESTRICT constraints.)
+        nukes.reverse()
+        with DBCon() as dbcon:
+            for nuke in nukes:
+                dbcon.execute( sql.SQL( "DELETE FROM {table} WHERE id={_id}" )
+                               .format( table=sql.Identifier(nuke[0]), _id=nuke[1] ) )
+            dbcon.commit()
+
+
 # TODO : update this test to not use ou2024 images.
 # (But, for now, this is to just get this done.)
 def test_diaforcedsource( loaded_ou2024_test_l2images, loaded_ou2024_test_diaobjects, dbclient ):

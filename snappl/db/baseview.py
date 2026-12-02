@@ -39,7 +39,7 @@ class BaseView( flask.views.View ):
         super().__init__( *args, **kwargs )
 
 
-    def check_json_keys( self, needed_keys, allowed_keys, minmax_keys=set() ):
+    def check_json_keys( self, needed_keys, allowed_keys, minmax_keys=set(), request_json=None ):
         if not flask.request.is_json:
             raise RuntimeError( "Expected json POST data, didn't get any." )
 
@@ -48,7 +48,7 @@ class BaseView( flask.views.View ):
             for edge in [ 'min', 'max' ]:
                 all_allowed_keys.add( f"{kw}_{edge}" )
 
-        data = flask.request.json
+        data = request_json if request_json is not None else flask.request.json
         passed_keys = set( data.keys() )
         if not needed_keys.issubset( passed_keys ):
             raise RuntimeError( f"Missing required keys: {needed_keys - passed_keys}" )
