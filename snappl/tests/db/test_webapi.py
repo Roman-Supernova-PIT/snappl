@@ -283,7 +283,9 @@ def test_diaobject( dbclient ):
 def test_diasource( prov_factory, bogus_image_factory, dbclient ):
     objprov = prov_factory( 'test_webapi_test_diasource_diaobject' )
     improv = prov_factory( 'test_webapi_test_diasource_image' )
-    srcprov = prov_factory( 'test_webvapi_test_diasource_diasource', upstreams=[objprov, improv] )
+    srcprov = prov_factory( 'test_webapi_test_diasource_diasource',
+                            upstreams=[objprov, improv],
+                            tag='test_webapi.py_test_diasource' )
     nukes = []
     try:
         obj = DiaObject( provenance_id=objprov.id, ra=42., dec=-13., name='OMGTEST', mjd_discovery=60000.,
@@ -369,7 +371,33 @@ def test_diasource( prov_factory, bogus_image_factory, dbclient ):
             assert len(rows) == 1
             assert rows[0][0] == 2
 
-        # TODO : lightcurve tests
+        # Try to pull down all (all two!) of the sources at once
+
+        ltcv = dbclient.send( f"getdiasourcesfordiaobject/{srcprov.id}/{obj.id}" )
+        assert isinstance( ltcv, dict )
+        assert all( isinstance( v, list ) for v in ltcv.values() )
+        assert all( len(v) == 2 for v in ltcv.values() )
+        assert ltcv['mjd'][0] == pytest.approx( newim1.mjd, abs=1e-4 )
+        assert ltcv['band'][0] == newim1.band
+        assert ltcv['mjd'][1] == pytest.approx( newim2.mjd, abs=1e-4 )
+        assert ltcv['band'][1] == newim2.band
+        assert all( src1[k] == ltcv[k][0] for k in ( 'provenance_id', 'diaobject_id', 'image_id', 'template_id' ) )
+        assert all( src1[k] == pytest.approx( ltcv[k][0], rel=1e-6 )
+                    for k in ( 'science_x', 'science_y', 'template_local_bkg', 'science_square_5_snr' ) )
+        assert ltcv['science_in_bounds'][0]
+        assert all( ltcv[k][0] is None for k in ltcv.keys()
+                    if k not in src1.keys() and k not in ('created_at', 'science_in_bounds', 'mjd', 'band') )
+        assert all( src2[k] == ltcv[k][1] for k in ( 'provenance_id', 'diaobject_id', 'image_id', 'template_id' ) )
+        assert all( src2[k] == pytest.approx( ltcv[k][1], rel=1e-6 )
+                    for k in ( 'science_x', 'science_y', 'template_moment_t', 'science_aper_r2_flux_err' ) )
+        assert ltcv['science_in_bounds'][1]
+        assert all( ltcv[k][1] is None for k in ltcv.keys()
+                    if k not in src2.keys() and k not in ('created_at', 'science_in_bounds', 'mjd', 'band') )
+
+        # Now try to get it by provenance tag
+        tagltcv = dbclient.send( f"getdiasourcesfordiaobject/test_webapi.py_test_diasource"
+                                 f"/test_webapi_test_diasource_diasource/{obj.id}" )
+        assert tagltcv == ltcv
 
     finally:
         nukes.reverse()
@@ -378,8 +406,6 @@ def test_diasource( prov_factory, bogus_image_factory, dbclient ):
                 dbcon.execute( sql.SQL( "DELETE FROM {table} WHERE id={i}" ).
                                format( table=sql.Identifier(nuke[0]), i=nuke[1] ) )
             dbcon.commit()
-
-
 
 
 # TODO : update this test to not use ou2024 images.

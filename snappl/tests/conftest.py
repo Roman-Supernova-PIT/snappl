@@ -461,6 +461,8 @@ def prov_factory( dbclient ):
 
     if len(nukes) > 0:
         with DBCon() as dbcon:
+            dbcon.execute( sql.SQL( "DELETE FROM provenance_tag WHERE provenance_id=ANY(ARRAY[{them}])" )
+                           .format( them=sql.SQL(",").join( [ x.id for x in nukes ] ) ))
             dbcon.execute( sql.SQL( "DELETE FROM provenance_upstream WHERE downstream_id=ANY(ARRAY[{them}])" )
                            .format( them=sql.SQL(",").join( [ x.id for x in nukes ] ) ) )
             dbcon.execute( sql.SQL( "DELETE FROM provenance_upstream WHERE upstream_id=ANY(ARRAY[{them}])" )

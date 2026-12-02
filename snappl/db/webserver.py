@@ -1091,6 +1091,55 @@ class GetDiaSource( BaseView ):
 
 # ======================================================================
 
+class GetDiaSourcesForDiaObject( BaseView ):
+    """Get all diasources for a given diaobject.
+
+    Call one of the two following api endpoints:
+
+       /getdiasourcesfordiaobject/<provid>/<diaobjectid>
+
+    or
+
+      /getdiasourcesfordiaobject/<provtag>/<process>/</diaobjectid>
+
+    You will get back a json dictionary with a *whole bunch* of keys.
+    This includes all the keys described in the SaveDiaSource docstring,
+    *plus* mjd and band (pulled from the images table).
+
+    The value of each dictionary is a list. The lists should all have
+    the same length.
+
+    This dictionary should be suitable for direct import into a pandas
+    DataFrame, BUT WARNING: don't just do that, make sure you're using
+    PyArrow types that have nullable integers.  Otherwise, your integers
+    will be converted into floats and you will become sad.
+
+    """
+
+    def do_the_things( self, provtag, process, diaobjectid=None ):
+        with db.DBCon() as dbcon:
+            if diaobjectid is None:
+                provid = provtag
+                diaobjectid = process
+            else:
+                provid = self.get_provenance_id_from_provtag( provtag, process, dbcon=dbcon )
+
+            rows, cols = dbcon.execute( sql.SQL( textwrap.dedent(
+                """\
+                SELECT i.mjd, i.band, s.*
+                FROM diasource s
+                INNER JOIN l2image i ON s.image_id=i.id
+                WHERE s.diaobject_id={diaobjid}
+                  AND s.provenance_id={provid}
+                ORDER BY i.mjd, i.band
+                """
+            ) ).format( diaobjid=diaobjectid, provid=provid ) )
+
+            return { cols[i]: [ row[i] for row in rows ] for i in range( len(cols) ) }
+
+
+# ======================================================================
+
 class SaveDiaForcedSource( BaseView ):
     """Create a new diaforcedsource.
 
@@ -1348,20 +1397,7 @@ class GetDiaForcedSourceLtcv( BaseView ):
                 provid = provtag
                 diaobjectid = process
             else:
-                rows, cols = dbcon.execute( sql.SQL( textwrap.dedent(
-                    """\
-                    SELECT p.id FROM provenance p
-                    INNER JOIN provenance_tag t ON p.id=t.provenance_id
-                    WHERE t.process={proc} and t.tag={tag}
-                    """
-                ) ).format( proc=process, tag=provtag ) )
-                if len(rows) == 0:
-                    return f"Can't find provenance for tag {provtag} and process {process}", 422
-                elif len(rows) > 1:
-                    return ( f"Multiple provenances for tag {provtag} and process {process}; "
-                             f"this should never happen", 422 )
-                else:
-                    provid = rows[0][0]
+                provid = self.get_provenance_id_from_provtag( provtag, process, dbcon=dbcon )
 
             include_ids = False
             if flask.request.is_json:
@@ -1580,8 +1616,8 @@ urls = {
     # "/savediaobjectsanddiasources": SaveDiaObjectsAndSources,
     "/getdiasource/<sourceid>": GetDiaSource,
     # # Next line, really its "getdiasourceltcv/<provid>/<diaobjectid>", but Flask needs this
-    # "/getdiasourceltcv/<provtag>/<process>": GetDiaSourceLtcv,
-    # "/getdiasourceltcv/<provtag>/<process>/<diaobjectid>": GetDiaSourceLtcv,
+    "/getdiasourcesfordiaobject/<provtag>/<process>": GetDiaSourcesForDiaObject,
+    "/getdiasourcesfordiaobject/<provtag>/<process>/<diaobjectid>": GetDiaSourcesForDiaObject,
 
     "/savediaforcedsource": SaveDiaForcedSource,
     "/getdiaforcedsource/<sourceid>": GetDiaForcedSource,
