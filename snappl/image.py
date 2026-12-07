@@ -2816,7 +2816,18 @@ class RomanDatamodelImage( Image ):
         return self._dm
 
     def get_wcs( self, wcsclass=None ):
-        # This logic is needed for cutouts to use the WCS they were created with.
+        """
+        This get_wcs function handles a few cases, that need to be handled carefully due to the way cutouts work.
+        If self._wcs is not None, and wcsclass is None, then the user passed no desired wcsclass, but the image already
+        has one, so just return that. This case needs to be allowed for the return_FITS option of the RDM images to work.
+
+        In any other case, you enter the first if statement below. 
+        Then, RDM_GWCS is chosen as the default wcsclass to return if None is provided. self._wcs is set to a 
+                    RDM_GWCS in the if/else statement and is returned.
+        Otherwise, if a non RDM_GWCS class is passed, that means that the user attempted to get this image class
+                    to use a non RDM_GWCS (outside of return_FITS), which is not supported, and it throws an error.
+        """
+
         if ( self._wcs is None ) or (( self._wcs.__class__.__name__ != wcsclass) and (wcsclass is not None)):
             wcsclass = "RDM_GWCS" if wcsclass is None else wcsclass
             if wcsclass == "RDM_GWCS":
