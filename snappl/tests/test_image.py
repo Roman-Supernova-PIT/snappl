@@ -9,8 +9,7 @@ import fitsio.header
 
 import snappl.db.db
 from snappl.image import Image, FITSImage, FITSImageStdHeaders, RomanDatamodelImage
-from snappl.wcs import AstropyWCS, GalsimWCS
-from snappl.psf import PSF
+from snappl.wcs import AstropyWCS
 from snappl_ou2024.wcs import GalsimWCS
 from snappl.provenance import Provenance
 from snappl.config import Config
