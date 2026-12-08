@@ -2815,26 +2815,38 @@ class RomanDatamodelImage( Image ):
             self._dm = rdm.open( self.full_filepath, mode='r' )
         return self._dm
 
-    def get_wcs( self, wcsclass=None ):
-        """
-        This get_wcs function handles a few cases, that need to be handled carefully due to the way cutouts work.
-        If self._wcs is not None, and wcsclass is None, then the user passed no desired wcsclass, but the image already
-        has one, so just return that. This case needs to be allowed for the return_FITS option of the RDM images to work.
+    def get_wcs( self , wcsclass=None ):
+        """This get_wcs function handles a few cases, that need to be handled carefully due to the way cutouts work.
 
-        In any other case, you enter the first if statement below. 
-        Then, RDM_GWCS is chosen as the default wcsclass to return if None is provided. self._wcs is set to a 
-                    RDM_GWCS in the if/else statement and is returned.
-        Otherwise, if a non RDM_GWCS class is passed, that means that the user attempted to get this image class
-                    to use a non RDM_GWCS (outside of return_FITS), which is not supported, and it throws an error.
+        Possible use cases:
+        1.) This is a full - SCA image, and we want a RDM_GWCS (the default) wcs.  This is the normal case. In this
+            case, wcs class is None, and self._wcs is RDM_GWCS, so it just returns self._wcs.
+        2.) This is a cutout image, and the user wants a RDM_GWCS wcs.  In this case, self._wcs is already set to the
+            cutout wcs, so it just returns self._wcs.
+        3.) This is a cutout image, and the user wants a different wcs class.  In this case, we raise a
+            NotImplementedError because this is not supported here. We keep the wcsclass argument for symmetry
+            with other get_wcs methods, but it is not actually used here.
         """
+        if wcsclass is not None and wcsclass != "RDM_GWCS":
+            raise NotImplementedError( f"RomanDatamodelImage can't get a WCS of type {wcsclass}" )
 
-        if ( self._wcs is None ) or (( self._wcs.__class__.__name__ != wcsclass) and (wcsclass is not None)):
-            wcsclass = "RDM_GWCS" if wcsclass is None else wcsclass
-            if wcsclass == "RDM_GWCS":
+        if not self._is_cutout:
                 self._wcs = RDM_GWCS( gwcs=self._dm_meta.wcs )
-            else:
-                raise NotImplementedError( "RomanDatamodelImage can't (yet?) get a WCS of type {wcsclass}" )
-        return self._wcs
+                return self._wcs
+        else:
+            return self._wcs
+
+
+        # if ( self._wcs is None ) or (( self._wcs.__class__.__name__ != wcsclass) and (wcsclass is not None)):
+        #     wcsclass = "RDM_GWCS" if wcsclass is None else wcsclass
+        #     if wcsclass == "RDM_GWCS":
+        #         SNLogger.debug( "Creating a RDM_GWCS for this RomanDatamodelImage" )
+        #         if self._is_cutout:
+        #             raise NotImplementedError( "This would give the whole WCS, not a cutout WCS." )
+        #         self._wcs = RDM_GWCS( gwcs=self._dm_meta.wcs )
+        #     else:
+        #         raise NotImplementedError( "RomanDatamodelImage can't (yet?) get a WCS of type {wcsclass}" )
+        # return self._wcs
 
     def get_cutout(self, x, y, xsize, ysize=None, mode='strict', fill_value=np.nan, return_FITS=False ):
         """See Image.get_cutout
@@ -2849,6 +2861,7 @@ class RomanDatamodelImage( Image ):
         Returns
         -------
         """
+        SNLogger.debug( f"Getting cutout of {self.__class__.__name__} at {x, y} with size {xsize, ysize}" )
         if not all( [ isinstance( x, (int, np.integer) ),
                       isinstance( y, (int, np.integer) ),
                       isinstance( xsize, (int, np.integer) ),
