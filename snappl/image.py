@@ -2836,17 +2836,6 @@ class RomanDatamodelImage( Image ):
         return self._wcs
 
 
-        # if ( self._wcs is None ) or (( self._wcs.__class__.__name__ != wcsclass) and (wcsclass is not None)):
-        #     wcsclass = "RDM_GWCS" if wcsclass is None else wcsclass
-        #     if wcsclass == "RDM_GWCS":
-        #         SNLogger.debug( "Creating a RDM_GWCS for this RomanDatamodelImage" )
-        #         if self._is_cutout:
-        #             raise NotImplementedError( "This would give the whole WCS, not a cutout WCS." )
-        #         self._wcs = RDM_GWCS( gwcs=self._dm_meta.wcs )
-        #     else:
-        #         raise NotImplementedError( "RomanDatamodelImage can't (yet?) get a WCS of type {wcsclass}" )
-        # return self._wcs
-
     def get_cutout(self, x, y, xsize, ysize=None, mode='strict', fill_value=np.nan, return_FITS=False ):
         """See Image.get_cutout
         The mode and fill_value parameters are passed directly to astropy.nddata.Cutout2D for FITSImage.
