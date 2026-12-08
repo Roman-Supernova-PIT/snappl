@@ -2832,9 +2832,8 @@ class RomanDatamodelImage( Image ):
 
         if not self._is_cutout:
             self._wcs = RDM_GWCS( gwcs=self._dm_meta.wcs )
-            return self._wcs
-        else:
-            return self._wcs
+
+        return self._wcs
 
 
         # if ( self._wcs is None ) or (( self._wcs.__class__.__name__ != wcsclass) and (wcsclass is not None)):
