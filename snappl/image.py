@@ -2831,8 +2831,8 @@ class RomanDatamodelImage( Image ):
             raise NotImplementedError( f"RomanDatamodelImage can't get a WCS of type {wcsclass}" )
 
         if not self._is_cutout:
-                self._wcs = RDM_GWCS( gwcs=self._dm_meta.wcs )
-                return self._wcs
+            self._wcs = RDM_GWCS( gwcs=self._dm_meta.wcs )
+            return self._wcs
         else:
             return self._wcs
 
