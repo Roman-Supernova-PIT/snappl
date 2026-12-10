@@ -1064,6 +1064,14 @@ class DiaObject( DBBase ):
 
 # ======================================================================
 
+class DiaSource( DBBase ):
+    __tablename__ = "diasource"
+    _tablemeta = None
+    _pk = [ 'id' ]
+
+
+# ======================================================================
+
 class DiaObjectPosition( DBBase ):
     __tablename__ = "diaobject_position"
     _tablemeta = None

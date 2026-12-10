@@ -39,7 +39,7 @@ class BaseView( flask.views.View ):
         super().__init__( *args, **kwargs )
 
 
-    def check_json_keys( self, needed_keys, allowed_keys, minmax_keys=set() ):
+    def check_json_keys( self, needed_keys, allowed_keys, minmax_keys=set(), request_json=None ):
         if not flask.request.is_json:
             raise RuntimeError( "Expected json POST data, didn't get any." )
 
@@ -48,7 +48,7 @@ class BaseView( flask.views.View ):
             for edge in [ 'min', 'max' ]:
                 all_allowed_keys.add( f"{kw}_{edge}" )
 
-        data = flask.request.json
+        data = request_json if request_json is not None else flask.request.json
         passed_keys = set( data.keys() )
         if not needed_keys.issubset( passed_keys ):
             raise RuntimeError( f"Missing required keys: {needed_keys - passed_keys}" )
@@ -56,29 +56,31 @@ class BaseView( flask.views.View ):
             raise RuntimeError( f"Unknown keys: {passed_keys - all_allowed_keys}" )
         return data
 
-    def get_provenance_id( self, data, dbcon=None ):
-        with db.DBCon( dictcursor=True ) as dbcon:
-            provid = None
-            if 'provenance' in data:
-                provid = data['provenance']
-                del data['provenance']
-            elif ( 'provenance_tag' in data ) and ( 'process' in data ):
-                rows = dbcon.execute( "SELECT provenance_id FROM provenance_tag "
-                                      "WHERE tag=%(tag)s AND process=%(proc)s",
-                                      {'tag': data['provenance_tag'], 'proc': data['process'] } )
-                if len(rows) == 0:
-                    raise RuntimeError( f"Unknown provenance with tag {data['provenance_tag']} "
-                                        f"and process {data['process']}" )
-                if len(rows) > 1:
-                    raise RuntimeError ( f"Database corruption: multiple provenances with tag {data['provenance_tag']}"
-                                         f"and process {data['process']}; this should never happen." )
-                provid = db.Provenance.get( rows[0]['provenance_id'] ).id
-                del data['provenance_tag']
-                del data['process']
-            else:
-                raise RuntimeError( "Must give either provenance_id, or both of provenance_tag and process" )
+    def get_provenance_id_from_provtag( self, provtag, process, dbcon=None ):
+        with db.DBCon( dbcon ) as dbcon:
+            rows, _cols = dbcon.execute( sql.SQL( "SELECT provenance_id FROM provenance_tag "
+                                                  "WHERE tag={tag} AND process={proc}" )
+                                         .format( tag=provtag, proc=process ) )
+            if len(rows) == 0:
+                raise RuntimeError( f"Unknown provenance with tag {provtag} and process {process}" )
+            if len(rows) > 1:
+                raise RuntimeError ( f"Database corruption: multiple provenances with tag {provtag} "
+                                     f"and process {process}; this should never happen." )
+            return db.Provenance.get( rows[0][0], dbcon=dbcon ).id
 
-            return data, provid
+    def get_provenance_id( self, data, dbcon=None ):
+        provid = None
+        if 'provenance' in data:
+            provid = data['provenance']
+            del data['provenance']
+        elif ( 'provenance_tag' in data ) and ( 'process' in data ):
+            provid = self.get_provenance_id_from_provtag( data['provenance_tag'], data['process'] )
+            del data['provenance_tag']
+            del data['process']
+        else:
+            raise RuntimeError( "Must give either provenance_id, or both of provenance_tag and process" )
+
+        return data, provid
 
 
     # Warning : only call this next one if you've made sure that there is no SQL injection in keys!
