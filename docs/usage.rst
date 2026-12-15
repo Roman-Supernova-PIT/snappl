@@ -135,6 +135,37 @@ Orchestration has given you a ``image_id`` that you are supposed to do something
 You will get back an ``Image`` object (really, an object of a class that is a subclass of ``Image``).  It has a number of properties.  Most important are ``.data``, ``.noise``, and ``.flags``, which hold 2d numpy arrays.  There is also a ``.get_fits_header()`` method that currently works, **but be careful using this as this method will not work in the future when we're using ASDF files**.  See the docstrings in ``snappl.image.Image`` for more details.  Some of the stuff you might want is available directly as properties of and ``Image`` object.
                                                
 
+Reading a Local Roman Mosaic
+---------------------------
+
+For a Roman L3 WfiMosaic, including a skycell coadd, use::
+
+  from snappl.imagecollection import ImageCollection
+
+  collection = ImageCollection.get_collection( 'manual_rdm_mosaic', base_path='/path/to/data' )
+  image = collection.get_image( path='my_skycell_coadd.asdf' )
+
+``image.data`` and ``image.noise`` are in nJy per pixel, obtained by
+multiplying the mosaic's native MJy/sr arrays by the WCS pixel solid angle.
+The solid angle is a local WCS Jacobian estimated with half-pixel offsets;
+the per-pixel conversion map is cached until ``image.free()`` is called.
+``image.sb_data`` and ``image.sb_noise`` provide the native arrays.
+``image.get_zeropoint()`` returns the AB zeropoint for a summed,
+aperture-corrected nJy flux (31.4000656).  ``image.sky_level`` is the
+metadata median surface brightness converted using the central pixel's
+solid angle.  ``image.flags`` is a synthesized coverage mask: it is zero where
+the mosaic weight is finite and positive, and has the Roman ``DO_NOT_USE``
+bit set elsewhere.  It does not contain the input detectors' DQ flags.
+``image.no_coverage_mask`` exposes the same weight-derived coverage as a
+boolean array, with ``True`` for uncovered pixels.
+The mosaic has no single ``sca`` or ``observation_id``; both are ``None``.
+For cutouts, ``get_cutout(..., return_FITS=False)`` retains the mosaic
+zeropoint and converted arrays, but not the native surface-brightness arrays.
+The default FITS cutout does not implement a zeropoint.
+Resampling can correlate noise and produce a spatially varying effective PSF, which neither
+the error array nor the coverage mask describes.
+
+
 Finding Images
 --------------
 

@@ -6,7 +6,7 @@ import simplejson
 
 from snappl.config import Config
 from snappl.image import ( Image, FITSImage, FITSImageStdHeaders,
-                           RomanDatamodelImage, RomanDatamodelImage_Needs_CRDS_GWCS )
+                           RomanDatamodelImage, RomanDatamodelMosaic, RomanDatamodelImage_Needs_CRDS_GWCS )
 from snappl.provenance import Provenance
 from snappl.dbclient import SNPITDBClient
 from snappl.utils import SNPITJsonEncoder
@@ -38,6 +38,7 @@ class ImageCollection:
             * ou2024 - Open Universe 2024 FITS images (requires package snappl_ou2024 if you use this)
             * manual_fits - FITS images that aren't really part of a collection
             * manual_rdm - Roman Datamodel images that aren't really part of a collection or in the database
+            * manual_rdm_mosaic - Roman Datamodel mosaic images on disk
             * snpitdb - Images from Roman SNPIT internal DB.
 
           subset : str or None
@@ -103,6 +104,8 @@ class ImageCollection:
 
         elif collection == 'manual_rdm':
             return ImageCollectionManualRDM( **kwargs )
+        elif collection == 'manual_rdm_mosaic':
+            return ImageCollectionManualRDMMosaic( **kwargs )
         elif collection == 'manual_rdm_crds':
             return ImageCollectionManualRDM_CRDS( **kwargs )
         else:
@@ -310,6 +313,8 @@ class ImageCollectionManualFITS:
 
 class ImageCollectionManualRDM:
 
+    image_class = RomanDatamodelImage
+
     def __init__( self, base_path=None ):
         if base_path is None:
             raise RuntimeError( "manual_rdm collection needs a base_path" )
@@ -328,7 +333,13 @@ class ImageCollectionManualRDM:
         full_filepath = base_path / path
         if not full_filepath.is_file():
             raise FileNotFoundError( f"{full_filepath} does not exist or is not a regular file." )
-        return RomanDatamodelImage( full_filepath = base_path / path, no_base_path=True )
+        return self.image_class( full_filepath = base_path / path, no_base_path=True )
+
+
+class ImageCollectionManualRDMMosaic( ImageCollectionManualRDM ):
+    """Read Roman WfiMosaic files from a local directory."""
+
+    image_class = RomanDatamodelMosaic
 
 
 class ImageCollectionManualRDM_CRDS:

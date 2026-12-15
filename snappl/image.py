@@ -1,5 +1,5 @@
 __all__ = [ 'Image', 'Numpy2DImage', 'FITSImage', 'FITSImageStdHeaders', 'CompressedFITSImage', 'FITSImageOnDisk',
-            'RomanDatamodelImage', 'RomanDatamodelImage_Needs_CRDS_GWCS' ]
+            'RomanDatamodelImage', 'RomanDatamodelMosaic', 'RomanDatamodelImage_Needs_CRDS_GWCS' ]
 
 import re
 import pathlib
@@ -16,12 +16,14 @@ from astropy.nddata.utils import Cutout2D
 from astropy.coordinates import SkyCoord
 from astropy.wcs.utils import skycoord_to_pixel
 from astropy.modeling.fitting import NonFiniteValueError
+from astropy.time import Time
 import astropy.units
 from photutils.aperture import CircularAperture, aperture_photometry, ApertureStats
 from photutils.psf import PSFPhotometry
 from photutils.background import LocalBackground, MMMBackground, Background2D
 
 import roman_datamodels as rdm
+from roman_datamodels import dqflags
 import crds
 
 from snappl.logger import SNLogger
@@ -2977,6 +2979,174 @@ class RomanDatamodelImage( Image ):
         self._data = None
         self._noise = None
         self._flags = None
+
+
+# ======================================================================
+
+class RomanDatamodelMosaic( RomanDatamodelImage ):
+    """A Roman WfiMosaic, including skycell coadds.
+
+    Data and noise are in nJy per pixel, obtained by multiplying the native
+    MJy/sr arrays by the pixel solid angle from the mosaic WCS.  The native
+    arrays are available as ``sb_data`` and ``sb_noise``.  The integer flags array is
+    synthesized from the weight plane: zero for finite positive weights and
+    Roman DO_NOT_USE otherwise.  It represents coverage only, not the DQ
+    flags of contributing detector pixels.
+
+    A mosaic has no single detector or detector observation ID; ``sca`` and
+    ``observation_id`` are None.  ``mjd`` is the mean coadd start time and
+    ``exptime`` is the representative coadd exposure time.
+
+    A mosaic's resampling introduces correlated noise and may produce a
+    spatially varying effective PSF.  The error plane and coverage flags
+    alone do not describe those effects.
+    """
+
+    def __init__( self, *args, **kwargs ):
+        super().__init__( *args, **kwargs )
+        self._pixel_area_factor = None
+        self._sb_data = None
+        self._sb_noise = None
+
+    @contextmanager
+    def _with_dm( self ):
+        with super()._with_dm() as dm:
+            if not isinstance( dm, rdm.datamodels.MosaicModel ):
+                self._dm_meta_cache = None
+                raise TypeError( f"{self.full_filepath} is not a Roman WfiMosaic" )
+            yield dm
+
+    @property
+    def _dm_meta( self ):
+        if self._dm_meta_cache is None:
+            with self._with_dm():
+                pass
+        return self._dm_meta_cache
+
+    def _get_internal_attribute( self, prop ):
+        if prop in ( 'sca', 'observation_id' ):
+            setattr( self, f'_{prop}', None )
+        elif prop == 'mjd':
+            time = self._dm_meta.coadd_info.time_mean
+            self._mjd = None if time is None else Time( time ).mjd
+        elif prop == 'exptime':
+            self._exptime = self._dm_meta.coadd_info.exposure_time
+        elif prop == 'sky_level':
+            area = self._pixel_solid_angle( ( self.width - 1 ) / 2, ( self.height - 1 ) / 2 )
+            self._sky_level = self._dm_meta.statistics.image_median * area * 1.e15
+        else:
+            super()._get_internal_attribute( prop )
+
+    def get_zeropoint( self, x=None, y=None, sed=None ):
+        """Return the AB zeropoint for a summed, aperture-corrected flux in nJy."""
+        return 2.5 * np.log10( 3631.e9 )
+
+    def _pixel_solid_angle( self, x, y ):
+        """Compute the local WCS Jacobian in steradians per pixel."""
+        x, y = np.broadcast_arrays( x, y )
+        wcs = self.get_wcs()
+        raxp, decxp = wcs.pixel_to_world( x + 0.5, y )
+        raxm, decxm = wcs.pixel_to_world( x - 0.5, y )
+        rayp, decyp = wcs.pixel_to_world( x, y + 0.5 )
+        raym, decym = wcs.pixel_to_world( x, y - 0.5 )
+        drax = ( raxp - raxm + 180. ) % 360. - 180.
+        dray = ( rayp - raym + 180. ) % 360. - 180.
+        dec = ( decxp + decxm + decyp + decym ) / 4.
+        area = np.abs( drax * ( decyp - decym ) - dray * ( decxp - decxm ) )
+        area *= np.cos( np.deg2rad( dec ) ) * ( np.pi / 180. )**2
+        if np.any( ~np.isfinite( area ) | ( area <= 0 ) ):
+            raise ValueError( f"Invalid WCS pixel solid angle in {self.full_filepath}" )
+        return area
+
+    def _get_pixel_area_factor( self ):
+        if self._pixel_area_factor is None:
+            factor = np.empty( self.image_shape, dtype=np.float32 )
+            x = np.arange( self.width, dtype=float )[None, :]
+            for start in range( 0, self.height, 64 ):
+                stop = min( start + 64, self.height )
+                y = np.arange( start, stop, dtype=float )[:, None]
+                factor[start:stop] = self._pixel_solid_angle( x, y ) * 1.e15
+            self._pixel_area_factor = factor
+        return self._pixel_area_factor
+
+    @property
+    def sb_data( self ):
+        """Native mosaic data in MJy/sr."""
+        if self._is_cutout:
+            raise RuntimeError( "Native surface brightness is not available on mosaic cutouts" )
+        if self._sb_data is None:
+            with self._with_dm() as dm:
+                self._sb_data = np.array( dm.data )
+        return self._sb_data
+
+    @property
+    def sb_noise( self ):
+        """Native mosaic 1-sigma error in MJy/sr."""
+        if self._is_cutout:
+            raise RuntimeError( "Native surface brightness is not available on mosaic cutouts" )
+        if self._sb_noise is None:
+            with self._with_dm() as dm:
+                self._sb_noise = np.array( dm.err )
+        return self._sb_noise
+
+    @RomanDatamodelImage.data.getter
+    def data( self ):
+        if self._data is None:
+            self.get_data( which='data', cache=True )
+        return self._data
+
+    @RomanDatamodelImage.noise.getter
+    def noise( self ):
+        if self._noise is None:
+            self.get_data( which='noise', cache=True )
+        return self._noise
+
+    @RomanDatamodelImage.flags.getter
+    def flags( self ):
+        if self._flags is None:
+            self.get_data( which='flags', cache=True )
+        return self._flags
+
+    @property
+    def no_coverage_mask( self ):
+        """True where the mosaic weight indicates no usable coverage."""
+        return ( self.flags & dqflags.pixel.DO_NOT_USE ) != 0
+
+    def get_data( self, which='all', always_reload=False, cache=False ):
+        """Read the requested mosaic arrays; see Image.get_data for the interface."""
+        if self._is_cutout:
+            raise RuntimeError( f"{self.__class__.__name__} images don't know how to deal with being cutouts." )
+        if which not in self.data_array_list:
+            raise ValueError( f"Unknown value of which: {which}" )
+
+        names = ( 'data', 'noise', 'flags' ) if which == 'all' else ( which, )
+        if always_reload or any( getattr( self, f'_{name}' ) is None for name in names ):
+            with self._with_dm() as dm:
+                values = {}
+                if 'data' in names:
+                    values['data'] = np.array( dm.data )
+                if 'noise' in names:
+                    values['noise'] = np.array( dm.err )
+                if 'flags' in names:
+                    weight = np.asarray( dm.weight )
+                    values['flags'] = np.where( np.isfinite( weight ) & ( weight > 0 ),
+                                                0, dqflags.pixel.DO_NOT_USE ).astype( np.uint32 )
+            if 'data' in names or 'noise' in names:
+                factor = self._get_pixel_area_factor()
+                for name in ( 'data', 'noise' ):
+                    if name in values:
+                        values[name] *= factor
+            if cache:
+                for name, value in values.items():
+                    setattr( self, f'_{name}', value )
+            return [ values[name] for name in names ]
+        return [ getattr( self, f'_{name}' ) for name in names ]
+
+    def free( self ):
+        super().free()
+        self._pixel_area_factor = None
+        self._sb_data = None
+        self._sb_noise = None
 
 
 # ======================================================================
