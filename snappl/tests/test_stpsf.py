@@ -59,6 +59,20 @@ def test_get_centered_psf():
     assert cy == pytest.approx(19.911, abs=0.01)
 
 
+def test_get_f146_psf():
+    # The wide filter has both names, as in the other bands.
+    stamp = PSF.get_psf_object("STPSF", band="F146", sca=17, stamp_size=41).get_stamp(seed=42)
+    assert stamp.shape == (41, 41)
+    assert stamp.sum() == pytest.approx(0.964, abs=0.001)
+
+    cy, cx = scipy.ndimage.center_of_mass(stamp)
+    assert cx == pytest.approx(19.872, abs=0.01)
+    assert cy == pytest.approx(19.906, abs=0.01)
+
+    w146 = PSF.get_psf_object("STPSF", band="W146", sca=17, stamp_size=41).get_stamp(seed=42)
+    assert (w146 == stamp).all()
+
+
 def test_get_offcenter_psf():
     # Try an offcenter PSF that's still centered on a pixel
     # The wings of the Roman WFI are quite large, so the centroiding

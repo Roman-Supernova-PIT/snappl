@@ -1,1 +1,1 @@
-Fix a ``TypeError`` when ``RomanDatamodelImage.flags`` is read before ``data`` or ``noise``.
+Fix a ``TypeError`` when ``RomanDatamodelImage.flags`` is read before ``data`` or ``noise``, and let ``STPSF`` take the F146 (W146) band.
