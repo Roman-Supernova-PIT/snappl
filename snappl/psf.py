@@ -1,6 +1,6 @@
 __all__ = [ 'PSF', 'photutilsImagePSF', 'OversampledImagePSF',
             'YamlSerialized_OversampledImagePSF', 'A25ePSF',
-            'RomanDatamodelPSF' ]
+            'RomanDatamodelPSF', 'ImageEPSF' ]
 
 # python standard library imports
 import base64
@@ -16,7 +16,12 @@ import yaml
 # astro library imports
 import astropy.convolution
 import astropy.nddata
+import astropy.stats
+import astropy.table
 import crds
+import photutils.aperture
+import photutils.background
+import photutils.detection
 import photutils.psf
 import roman_datamodels as rdm
 import stpsf
@@ -53,6 +58,7 @@ class PSF:
             * ou24PSF -- a PSF from galsim for OpenUniverse 2024 [requires package snappl_ou2024]
             * STPSF -- a PSF from STScI STPSF
             * romandatamodel_psf -- a PSF read from CRDS with parameters in the header of the image
+            * image_epsf -- an ePSF built from isolated stars on the image (needs image)
 
           x, y: float
             The position on the host image that this is the PSF for.
@@ -122,7 +128,8 @@ class PSF:
             "gaussian": GaussianPSF,
             "varying_gaussian": VaryingGaussianPSF,
             "STPSF": STPSF,
-            "romandatamodel_psf": RomanDatamodelPSF
+            "romandatamodel_psf": RomanDatamodelPSF,
+            "image_epsf": ImageEPSF
         }
 
         ou24_psf_options = [ "ou24PSF", "ou24PSF_slow",
@@ -1332,6 +1339,185 @@ class Sampling_OversampledImagePSF( OversampledImagePSF ):
         """
         x, y, x0, y0, natxfrac, natyfrac = self._determine_stamp_coordinates( x, y, x0, y0 )
         return self._interpolate_to_stamp( self.oversampled_data, x, y, x0, y0, natxfrac, natyfrac, flux=flux )
+
+
+class ImageEPSF( Sampling_OversampledImagePSF ):
+    """An effective PSF built from isolated stars on the image it is for.
+
+    photutils.psf.EPSFBuilder builds the ePSF from stars near (x, y).
+    An ePSF is already integrated over the pixel, so get_stamp samples
+    it.  The stored data is scaled so that its flux within norm_radius
+    is encircled_energy; a stamp then sums to the fraction of the total
+    flux that falls on it.
+
+    """
+
+    def __init__( self, oversample_factor=3, star_size=25, region_radius=1000., nstars_min=25, nstars_max=300,
+                  bad_flags=1 | 2 | 1024 | 2048, detect_fwhm=1.5, detect_nsigma=5., star_nsigma=50.,
+                  isolation_radius=10., brightest_skip=0.03, norm_radius=10., encircled_energy=None,
+                  maxiters=10, _parent_class=False, **kwargs ):
+        """Build the ePSF.  Call PSF.get_psf_object( 'image_epsf', x=, y=, image=, ... ).
+
+        Parameters
+        ----------
+          x, y: float
+            The position on the image the PSF is for.
+
+          image: snappl.image.Image
+            Required.  The image whose stars make the ePSF; its data and
+            flags are read.
+
+          band, sca: str, int
+            Used only when encircled_energy is None.  band defaults to
+            image.band.
+
+          oversample_factor: int, default 3
+            Odd oversampling of the ePSF grid relative to the image.
+
+          star_size: int, default 25
+            Odd side, in image pixels, of the star cutouts and of the
+            PSF stamp.
+
+          region_radius: float, default 1000
+            Stars come from within this many pixels of (x, y), or from
+            the whole image if fewer than nstars_min are found there.
+
+          nstars_min, nstars_max: int, default 25, 300
+            Fewer usable stars than nstars_min raises a ValueError; at
+            most nstars_max are used, brightest first.
+
+          bad_flags: int
+            Flag bits that make a pixel unusable.  A star with such a
+            pixel within 4 pixels of its centre is skipped.
+
+          detect_fwhm, detect_nsigma: float, default 1.5, 5
+            DAOStarFinder FWHM in pixels, and its threshold in units of
+            the background rms.
+
+          star_nsigma: float, default 50
+            Peak, in units of the background rms, a star needs to be used.
+
+          isolation_radius: float, default 10
+            A star with another detection this close (pixels) is skipped.
+
+          brightest_skip: float, default 0.03
+            Fraction of the brightest usable stars left out, as they
+            may be saturated or nonlinear.
+
+          norm_radius: float, default 10
+            Radius, in pixels, within which the ePSF holds
+            encircled_energy of the total flux.
+
+          encircled_energy: float or None, default None
+            Fraction of a star's total flux within norm_radius.  None
+            takes it from STPSF for the band, sca and (x, y).
+
+          maxiters: int, default 10
+            EPSFBuilder iterations.
+
+        """
+        if 'data' in kwargs:
+            raise ValueError( "ImageEPSF builds its own data; do not pass data." )
+        if ( oversample_factor != int( oversample_factor ) ) or ( int( oversample_factor ) % 2 != 1 ):
+            raise ValueError( "oversample_factor must be an odd integer." )
+        if ( star_size != int( star_size ) ) or ( int( star_size ) % 2 != 1 ):
+            raise ValueError( "star_size must be an odd integer." )
+        super().__init__( oversample_factor=int( oversample_factor ), _parent_class=True, **kwargs )
+        self._consumed_args.update( [ 'star_size', 'region_radius', 'nstars_min', 'nstars_max', 'bad_flags',
+                                      'detect_fwhm', 'detect_nsigma', 'star_nsigma', 'isolation_radius',
+                                      'brightest_skip', 'norm_radius', 'encircled_energy', 'maxiters' ] )
+        self._warn_unknown_kwargs( kwargs, _parent_class=_parent_class )
+        if self._image is None:
+            raise ValueError( "ImageEPSF needs the image its stars come from." )
+
+        self._star_size = int( star_size )
+        self._star_kw = dict( bad_flags=bad_flags, detect_fwhm=detect_fwhm, detect_nsigma=detect_nsigma,
+                              star_nsigma=star_nsigma, isolation_radius=isolation_radius,
+                              brightest_skip=brightest_skip, nstars_max=nstars_max )
+        data = np.asarray( self._image.data, dtype=float )
+        flags = np.asarray( self._image.flags ).astype( np.int64 )
+
+        sub, bad, xs, ys = self._stars( data, flags, region_radius )
+        if len( xs ) < nstars_min:
+            SNLogger.info( f"ImageEPSF: {len(xs)} stars within {region_radius} pixels; using the whole image" )
+            sub, bad, xs, ys = self._stars( data, flags, None )
+        if len( xs ) < nstars_min:
+            raise ValueError( f"ImageEPSF found {len(xs)} usable stars, fewer than nstars_min={nstars_min}" )
+        self.nstars = len( xs )
+
+        stars = photutils.psf.extract_stars( astropy.nddata.NDData( sub, mask=bad ),
+                                             astropy.table.Table( { 'x': xs, 'y': ys } ),
+                                             size=self._star_size )
+        builder = photutils.psf.EPSFBuilder( oversampling=self._oversamp, maxiters=maxiters,
+                                             progress_bar=False )
+        epsf, _ = builder( stars )
+        psfdata = np.asarray( epsf.data, dtype=float )
+
+        if encircled_energy is None:
+            encircled_energy = self._stpsf_encircled_energy( norm_radius )
+        self.encircled_energy = float( encircled_energy )
+        self.norm_radius = float( norm_radius )
+        c = ( psfdata.shape[0] - 1 ) / 2.
+        yy, xx = np.indices( psfdata.shape )
+        inside = np.hypot( xx - c, yy - c ) <= norm_radius * self._oversamp
+        self.oversampled_data = psfdata * ( self.encircled_energy / psfdata[ inside ].sum() )
+        SNLogger.debug( f"ImageEPSF from {self.nstars} stars; stamp sum {self._data.sum():.4f}" )
+
+    def _stars( self, data, flags, region_radius ):
+        """Background-subtracted data, its bad-pixel mask, and the positions on it of the stars to build from.
+
+        With region_radius, the data is cut to a box around (x, y) and
+        positions are on the cut; stars must also be within region_radius.
+        Non-finite pixels count as bad and are set to zero.
+
+        """
+        kw = self._star_kw
+        ny, nx = data.shape
+        xlo = ylo = 0
+        if region_radius is not None:
+            xlo = max( 0, int( self._x - region_radius ) )
+            ylo = max( 0, int( self._y - region_radius ) )
+            xhi = min( nx, int( self._x + region_radius ) + 1 )
+            yhi = min( ny, int( self._y + region_radius ) + 1 )
+            data, flags = data[ ylo:yhi, xlo:xhi ], flags[ ylo:yhi, xlo:xhi ]
+            ny, nx = data.shape
+        bad = ( ( flags & kw['bad_flags'] ) != 0 ) | ~np.isfinite( data )
+        data = np.where( bad, 0., data )
+        bkg = photutils.background.Background2D( data, ( 64, 64 ), filter_size=( 3, 3 ), mask=bad,
+                                                 bkg_estimator=photutils.background.MedianBackground() )
+        sub = data - bkg.background
+        _, _, rms = astropy.stats.sigma_clipped_stats( sub[ ~bad ], sigma=3. )
+        src = photutils.detection.DAOStarFinder( threshold=kw['detect_nsigma'] * rms,
+                                                 fwhm=kw['detect_fwhm'] )( sub, mask=bad )
+        if src is None or len( src ) < 2:
+            return sub, bad, np.zeros( 0 ), np.zeros( 0 )
+        xcol, ycol = ( 'x_centroid', 'y_centroid' ) if 'x_centroid' in src.colnames else ( 'xcentroid', 'ycentroid' )
+        xs, ys, peak = np.asarray( src[xcol] ), np.asarray( src[ycol] ), np.asarray( src['peak'] )
+
+        half = self._star_size // 2 + 1
+        keep = ( ( peak > kw['star_nsigma'] * rms )
+                 & ( xs > half ) & ( xs < nx - 1 - half ) & ( ys > half ) & ( ys < ny - 1 - half ) )
+        if region_radius is not None:
+            keep &= np.hypot( xs + xlo - self._x, ys + ylo - self._y ) <= region_radius
+        for i in np.flatnonzero( keep ):
+            ix, iy = int( round( xs[i] ) ), int( round( ys[i] ) )
+            neighbours = np.hypot( xs - xs[i], ys - ys[i] ) < kw['isolation_radius']
+            if ( neighbours.sum() > 1 ) or bad[ iy-4:iy+5, ix-4:ix+5 ].any():
+                keep[i] = False
+        use = np.flatnonzero( keep )
+        use = use[ np.argsort( peak[use] )[::-1] ]
+        use = use[ int( kw['brightest_skip'] * len( use ) ): ][ :kw['nstars_max'] ]
+        return sub, bad, xs[use], ys[use]
+
+    def _stpsf_encircled_energy( self, radius ):
+        """Fraction of the STPSF total flux within radius pixels of a star centred on a pixel."""
+        size = 2 * int( np.ceil( radius ) ) + 5
+        stpsf_psf = PSF.get_psf_object( 'STPSF', x=float( np.floor( self._x + 0.5 ) ),
+                                        y=float( np.floor( self._y + 0.5 ) ), band=self._band, sca=self._sca,
+                                        stamp_size=size )
+        stamp = stpsf_psf.get_stamp()
+        aperture = photutils.aperture.CircularAperture( ( size // 2, size // 2 ), radius )
+        return float( photutils.aperture.aperture_photometry( stamp, aperture )['aperture_sum'][0] )
 
 
 class YamlSerialized_OversampledImagePSF( OversampledImagePSF ):
