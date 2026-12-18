@@ -654,6 +654,17 @@ def test_romandatamodel_image( romandatamodel_image ):
 
 
 # These are just copied wholesale from the FITSImage tests -Cole
+def test_romandatamodel_flags_first( romandatamodel_image_path ):
+    # flags read before data or noise loads and caches all three.
+    im = RomanDatamodelImage( romandatamodel_image_path )
+    flags = im.flags
+    assert isinstance( flags, np.ndarray )
+    assert flags.shape == ( 4088, 4088 )
+    assert im.flags is flags
+    assert isinstance( im._data, np.ndarray )
+    assert isinstance( im._noise, np.ndarray )
+
+
 def test_romandatamodel_get_cutout(romandatamodel_image):
     image = romandatamodel_image
     assert image.image_shape == (4088, 4088)
