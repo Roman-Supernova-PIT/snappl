@@ -1,0 +1,1 @@
+Fix a ``TypeError`` when ``RomanDatamodelImage.flags`` is read before ``data`` or ``noise``.
