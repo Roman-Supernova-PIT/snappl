@@ -2695,7 +2695,7 @@ class RomanDatamodelImage( Image ):
             # When we load any of data, noise, or flags, we load all three.  Not
             # obvious that's the right thing to do.  Tradeoff of overhead
             # opening and reading files and pixel area files vs. memory usage.
-            self.get_data( which='all', always_reload=True, always_cache=True )
+            self.get_data( which='all', always_reload=True, cache=True )
         return self._flags
 
     def _load_sb_data_and_sb_noise( self, always_reload=False ):
