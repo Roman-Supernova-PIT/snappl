@@ -38,9 +38,10 @@ def test_normalization():
     x1 = x0 + mediumsize
     assert mediumstamp.sum() == pytest.approx(bigstamp[x0:x1, x0:x1].sum(), rel=1e-5)
 
+    # Charge diffusion near a small stamp's edge differs slightly from the same pixels in a big stamp.
     x0 = bigsize // 2 - smallsize // 2
     x1 = x0 + smallsize
-    assert smallstamp.sum() == pytest.approx(bigstamp[x0:x1, x0:x1].sum(), rel=1e-5)
+    assert smallstamp.sum() == pytest.approx(bigstamp[x0:x1, x0:x1].sum(), rel=1e-4)
 
 
 def test_get_centered_psf():

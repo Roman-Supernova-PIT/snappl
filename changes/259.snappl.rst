@@ -1,0 +1,1 @@
+``STPSF.get_stamp`` now defaults to the ``DET_DIST`` plane, which includes detector charge diffusion.
