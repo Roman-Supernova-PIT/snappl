@@ -1510,7 +1510,7 @@ class STPSF( PSF ):
     def stamp_size( self ):
         return self._stamp_size
 
-    def get_stamp( self, x=None, y=None, x0=None, y0=None, flux=1., seed=None, ext_name="DET_SAMP" ):
+    def get_stamp( self, x=None, y=None, x0=None, y0=None, flux=1., seed=None, ext_name="DET_DIST" ):
         """Return a 2d numpy image of the PSF at the detector resolution.
 
         Parameters are as in PSF.get_stamp, plus:
@@ -1527,9 +1527,11 @@ class STPSF( PSF ):
 
             --> Not used??
 
-        ext_name : str
-            DET_SAMP is detector resolution.
-            You can choose other planes if you want.
+        ext_name : str, default "DET_DIST"
+            The STPSF plane to return.  DET_DIST is detector resolution
+            with STPSF's detector charge diffusion model; DET_SAMP is
+            detector resolution without it, and is too sharp for real
+            stars.
 
         Notes
         -----
